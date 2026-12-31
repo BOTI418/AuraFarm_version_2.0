@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AuraFarm • сборка 2.0.7</title>
+<title>AuraFarm • сборка 2.1.6</title>
 <style>
   html,body{margin:0;padding:0;background:#05030c;font-family:"Segoe UI",Arial,sans-serif;}
   #wrap{display:flex;justify-content:center;padding:8px 0;}
@@ -1132,7 +1132,7 @@ function saveState(){
     throw_mode: throwMode, auto_on: autoOn,
     intro_done: introDone, intro_ever_seen: introEverSeen,
     custom_music_path: musicCustom || "",
-    camp: campSide || "", dev_case: devCase, dev_core: devCore, dev_offer: devOffer, dev_case_open: devCaseOpen
+    camp: campSide || "", dev_case: devCase, dev_core: devCore, dev_offer: devOffer, dev_case_open: devCaseOpen, credits_unlocked: creditsUnlocked
   });
   s.auto_last_seen = nowSec();
   s.auto_resting = autoResting;
@@ -1931,7 +1931,6 @@ function show_tab(tab){
     const ne = document.getElementById("nameEntry");
     ne.value = player;
     profileNameEntry = player;
-    setTimeout(()=>ne.focus(), 30);
   }
 }
 function _refresh_tabs(active){ buildTabbar(active); }
@@ -2560,11 +2559,13 @@ let devCase = !!state.dev_case;
 let devCore = !!state.dev_core;
 let devOffer = !!state.dev_offer;
 let devCaseOpen = _sint(state.dev_case_open || 0);
+let creditsUnlocked = !!state.credits_unlocked || devCase || devOffer;
 let player = String(state.player || "").trim().slice(0,16);
 let totalAura = _sint(state.total_aura || 0);
 let playtimeSaved = _sfloat(state.playtime);
 let t0 = nowSec();
 let players = (Array.isArray(state.players) ? state.players : []).filter(p => typeof p === "string");
+players = players.filter((p, i) => players.findIndex(q => q.trim().toLowerCase() === p.trim().toLowerCase()) === i);
 if (player && !players.includes(player)) players.push(player);
 let tickets = {};
 for (const k of Object.keys(CASE_NAMES)){
@@ -2916,7 +2917,9 @@ function _shop_left(){
   return cnt(SKINS, owned) + cnt(BGS, ownedBg) + cnt(SHAPES, ownedShape) + cnt(ANIMS, ownedAnim);
 }
 function _credits_trigger(){
-  if (_all_bought()){
+  if (_all_bought() && !creditsUnlocked){
+    creditsUnlocked = true;
+    try{ saveState(); }catch(e){}
     _v30_banner("Весь магазин выкуплен!", "Запускаются титры…", "#ffe060");
     setTimeout(()=>{ try{ _open_credits(); }catch(e){} }, 1500);
   }
@@ -3476,7 +3479,7 @@ function buildProfileUI(){
     [["Квесты", ()=>_open_quests()], ["Рекорды", ()=>_open_records()], ["Крафт", ()=>_open_craft()]],
     [["Статистика", ()=>_open_stats()], ["Настройки", ()=>_open_settings()], ["Игроки", ()=>_open_players()], ["Синхронизация", ()=>_open_sync()]]
   ];
-  if (_all_bought()) btnRows[1].push(["Титры", ()=>_open_credits()]);
+  if (_all_bought() || creditsUnlocked) btnRows[1].push(["Титры", ()=>_open_credits()]);
   const rowY = [548, 580];
   btnRows.forEach((row, ri)=>{
     const rd = document.createElement("div");
@@ -3504,6 +3507,17 @@ function buildProfileUI(){
   ib.style.background = "#2f6a4c"; ib.style.color = "#ffe060";
   ib.addEventListener("click", ()=>_profile_intro());
   div.appendChild(ib);
+  const dl = document.createElement("a");
+  dl.id = "donateLink";
+  dl.href = DONATE_URL;
+  dl.target = "_blank";
+  dl.rel = "noopener";
+  dl.textContent = "Поддержать автора";
+  dl.style.cssText = "position:absolute;left:50%;top:516px;transform:translate(-50%,-50%);" +
+    "font:bold 13px 'Segoe UI',Arial;color:#7ac8ff;text-decoration:underline;cursor:pointer;" +
+    "pointer-events:auto;background:rgba(6,4,16,.4);padding:2px 10px;border-radius:4px;white-space:nowrap;";
+  dl.addEventListener("click", (e)=>{ e.stopPropagation(); });
+  div.appendChild(dl);
   stage.appendChild(div);
   profileUI = div;
 }
@@ -3603,8 +3617,10 @@ function _name_commit(){
     return;
   }
   if (raw){
+    const old = player;
     player = raw;
-    if (!players.includes(player)) players.push(player);
+    if (old && players.includes(old)) players[players.indexOf(old)] = raw;
+    else if (!players.includes(raw)) players.push(raw);
     saveState();
   }
 }
@@ -4266,7 +4282,7 @@ cvEl.addEventListener("mousedown", (e)=>{
   }
   // кнопка Титры
   if (x >= 120 && x <= 260 && y >= 578 && y <= 602){
-    if (_all_bought()){
+    if (creditsUnlocked || _all_bought()){
       _open_credits();
     } else {
       _v30_banner("Титры ещё закрыты", "Купи все товары в магазине! Осталось: " + _shop_left(), "#ff6a6a");
@@ -4503,13 +4519,8 @@ function _dev_rem(){
 
 /* ---------- титры ---------- */
 let creditsWin = null;
-function _credits_css(){
-  if (document.getElementById("credStyle")) return;
-  const st = document.createElement("style");
-  st.id = "credStyle";
-  st.textContent = "@keyframes credUp{from{transform:translateY(100%);}to{transform:translateY(-100%);}}";
-  document.head.appendChild(st);
-}
+let creditsRemLbl = null;
+function _credits_css(){ /* прокрутка теперь на JS-таймере — CSS-анимация не используется */ }
 const DONATE_URL = "https://yoomoney.ru/to/4100119723923453";
 function _credits_text(rem){
   const L = [
@@ -4558,18 +4569,22 @@ function _credits_text(rem){
     "",
     "Спасибо, что играл."
   ];
-  return L.map(t => t === "{A}" ? _fmt_num(totalAura) : t);
+  return L.map(t => t.replace("{A}", _fmt_num(totalAura)));
 }
 function _open_credits(){
   if (creditsWin){ closeModal(creditsWin); creditsWin = null; }
   _credits_css();
-  let started = false;
-  const start = ()=>{ if (started) return; started = true; _credits_start(); };
+  creditsRemLbl = null;
+  _credits_start(); // титры стартуют сразу, без ожидания сети
   _devcases_fetch().then(d=>{
-    if (d && typeof d.opened === "number") devRemOpened = d.opened;
-    start();
-  });
-  setTimeout(start, 3500);
+    if (d && typeof d.opened === "number"){
+      devRemOpened = d.opened;
+      if (creditsRemLbl && creditsWin && document.body.contains(creditsRemLbl)){
+        const r = _dev_rem();
+        creditsRemLbl.textContent = r > 0 ? "Осталось: " + r + "." : "Кейсы уже закончились.";
+      }
+    }
+  }).catch(()=>{});
 }
 function _credits_start(){
   const m = mkFullscreen("Титры", {noClose:true, bg:"#000"});
@@ -4579,7 +4594,7 @@ function _credits_start(){
   wrap.style.cssText = "position:relative;width:100%;height:100%;overflow:hidden;background:#000;margin:0;";
   m.body.appendChild(wrap);
   const roll = document.createElement("div");
-  roll.style.cssText = "position:absolute;left:0;width:100%;text-align:center;color:#e8e8ff;font:16px 'Segoe UI';line-height:2.2;animation:credUp 90s linear forwards;";
+  roll.style.cssText = "position:absolute;left:0;top:100%;width:100%;text-align:center;color:#e8e8ff;font:16px 'Segoe UI';line-height:2.2;will-change:transform;";
   for (const t of _credits_text(_dev_rem())){
     if (t.indexOf("DONATE:") === 0){
       const d = document.createElement("div");
@@ -4596,10 +4611,21 @@ function _credits_start(){
     d.textContent = t;
     if (t === "AURAFARM"){ d.style.cssText = "font:bold 34px 'Segoe UI';color:#ffe060;margin-top:60px;"; }
     else if (t === "титры"){ d.style.cssText = "font:14px 'Segoe UI';color:#b9b9e8;"; }
+    if (t.indexOf("Осталось:") === 0 || t === "Кейсы уже закончились.") creditsRemLbl = d;
     roll.appendChild(d);
   }
   wrap.appendChild(roll);
-  roll.addEventListener("animationend", ()=>{
+  // прокрутка на requestAnimationFrame: стартует в тот же кадр, что и окно,
+  // и не зависит от ленивого старта CSS-анимаций на телефоне
+  const rollH = roll.offsetHeight || 1200;
+  const winH  = wrap.clientHeight || window.innerHeight || 700;
+  const lead  = 150; // на сколько поднять ролл, чтобы «AURAFARM» и «титры» были видны сразу
+  const total = rollH + winH + lead;
+  const durMs = 90 * 1000;
+  let done = false;
+  function finish(){
+    if (done) return;
+    done = true;
     closeModal(m); creditsWin = null;
     if (!campSide) _open_camp_choice();
     else if (!devOffer) _open_dev_offer();
@@ -4614,8 +4640,19 @@ function _credits_start(){
       b.addEventListener("click", ()=>{ closeModal(mm); });
       mm.body.appendChild(b);
     }
-  });
+  }
+  const startT = performance.now();
+  function step(now){
+    if (m.closed) return; // окно закрыли вручную — прокрутку останавливаем
+    const t = Math.min(1, (now - startT) / durMs);
+    roll.style.transform = "translateY(" + (-lead - t * total).toFixed(2) + "px)";
+    if (t >= 1){ finish(); return; }
+    requestAnimationFrame(step);
+  }
+  step(startT); // мгновенно ставим первый кадр — «AURAFARM» виден сразу
+  requestAnimationFrame(step);
 }
+
 function _open_camp_choice(){
   const m = mkFullscreen("Выбор лагеря", {bg:"#0d0b1c"});
   const p = document.createElement("p");
@@ -4746,7 +4783,7 @@ function _dev_open_case(){
   m.body.appendChild(open);
 }
 function _dev_grant(){
-  devOffer = true; devCase = true; devCore = true;
+  devOffer = true; devCase = true; devCore = true; creditsUnlocked = true;
   owned = new Set([0]); ownedBg = new Set([0]); ownedShape = new Set([0]); ownedAnim = new Set([0]);
   const sk = SKINS.findIndex(x => x.dev_case);
   const bg = BGS.findIndex(x => x.dev_case);
